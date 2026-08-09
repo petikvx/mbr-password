@@ -14,6 +14,8 @@ STAGE2_LBA equ 34
 start:
     cli
     cld
+    ; Le BIOS charge le MBR a l'adresse physique 0000:7C00 et place
+    ; generalement le numero du disque de demarrage dans DL.
 
     xor ax, ax
     mov ds, ax
@@ -21,22 +23,28 @@ start:
     mov ss, ax
     mov sp, 0x7C00
 
+    ; Initialisation d'un environnement minimal et previsible.
+    ; Les segments valent 0 et la pile descend depuis 0000:7C00.
     mov [boot_drive], dl
     sti
 
     mov si, prompt
     call print
 
+    ; Le tampon input contient jusqu'a 15 caracteres utiles plus le zero final.
     mov di, input
     xor cx, cx
 
 read_key:
+    ; INT 16h / AH=00h bloque jusqu'a une touche et renvoie son ASCII dans AL.
     xor ah, ah
     int 0x16
 
+    ; Touche Entree : fin de saisie.
     cmp al, 13
     je check_password
 
+    ; Touche Retour arriere : retire le dernier caractere si besoin.
     cmp al, 8
     je backspace
 
@@ -44,12 +52,15 @@ read_key:
     test al, al
     jz read_key
 
+    ; On reserve toujours une place pour le terminateur nul.
     cmp cx, 15
     jae read_key
 
+    ; STOSB ecrit AL a l'adresse ES:DI puis incremente DI car DF=0.
     stosb
     inc cx
 
+    ; L'utilisateur voit uniquement un masque visuel, pas le caractere reel.
     mov ah, 0x0E
     mov al, '*'
     mov bx, 0x0007
@@ -57,12 +68,15 @@ read_key:
     jmp read_key
 
 backspace:
+    ; Ne rien faire si le tampon est deja vide.
     test cx, cx
     jz read_key
 
+    ; Recul logique dans le tampon.
     dec di
     dec cx
 
+    ; Effacement visuel du dernier '*'.
     mov ah, 0x0E
     mov bx, 0x0007
     mov al, 8
@@ -74,15 +88,18 @@ backspace:
     jmp read_key
 
 check_password:
+    ; Convertit la saisie en chaine C avant comparaison.
     mov byte [di], 0
     mov si, input
     mov di, password
 
 .compare:
+    ; Compare chaque octet jusqu'a la premiere difference ou jusqu'au zero final.
     mov al, [si]
     cmp al, [di]
     jne denied
 
+    ; Si AL vaut zero ici, les deux chaines se terminent au meme endroit.
     test al, al
     jz accepted
 
@@ -94,6 +111,8 @@ accepted:
     mov si, ok_msg
     call print
 
+    ; Le stage 2 est charge hors de 0000:7C00 pour ne pas detruire ce code
+    ; avant le transfert de controle.
     call load_stage2
     jmp STAGE2_SEG:0x0000
 
@@ -104,6 +123,7 @@ denied:
 
 ; Charge un secteur depuis le LBA 34 vers 1000:0000 avec INT 13h/EDD.
 load_stage2:
+    ; DS:SI pointe vers le Disk Address Packet de l'API EDD BIOS.
     mov si, dap
     mov dl, [boot_drive]
     mov ah, 0x42
@@ -121,6 +141,7 @@ halt:
     jmp halt
 
 print:
+    ; Routine generique d'affichage ASCIIZ via INT 10h / AH=0Eh.
     lodsb
     test al, al
     jz .done
@@ -156,6 +177,8 @@ input:
 
 align 4
 dap:
+    ; Structure Disk Address Packet : taille, nombre de secteurs, offset,
+    ; segment, puis LBA 64 bits de la lecture.
     db 0x10, 0
     dw 1
     dw 0x0000
